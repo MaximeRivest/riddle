@@ -13,7 +13,8 @@ const ABS_MT_POSITION_Y: u16 = 54;
 const ABS_MT_TRACKING_ID: u16 = 57;
 const EVIOCGRAB: libc::c_ulong = 0x40044590;
 const MAX_SLOTS: usize = 16;
-const SCREEN_H: i32 = 2160;
+// Paper Pro touch range; fallback only — read from the device at open
+// (2208 on the Paper Pro Move).
 const TOUCH_MAX_Y: i32 = 2832;
 const TAP_SLOP: i32 = 45;
 
@@ -37,6 +38,7 @@ struct Slot {
 
 pub struct TouchDevice {
     fd: RawFd,
+    max_y: i32,
     slots: [Slot; MAX_SLOTS],
     cur: usize,
     max_fingers: usize,
@@ -58,8 +60,11 @@ impl TouchDevice {
                         return Err(io::Error::last_os_error());
                     }
                     unsafe { libc::ioctl(fd, EVIOCGRAB, 1i32) };
+                    let max_y =
+                        crate::pen::abs_max(fd, ABS_MT_POSITION_Y).unwrap_or(TOUCH_MAX_Y);
                     return Ok(Self {
                         fd,
+                        max_y,
                         slots: [Slot::default(); MAX_SLOTS],
                         cur: 0,
                         max_fingers: 0,
@@ -141,7 +146,7 @@ impl TouchDevice {
             let raw_delta = previous - current;
             self.total_motion += raw_delta.abs();
             if count == 2 {
-                let pixels = raw_delta * SCREEN_H / TOUCH_MAX_Y;
+                let pixels = raw_delta * crate::fb::screen_h() as i32 / self.max_y;
                 if pixels != 0 {
                     out.push(Gesture::Scroll(pixels));
                 }
