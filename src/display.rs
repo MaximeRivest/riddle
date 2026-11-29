@@ -40,6 +40,7 @@ impl Display {
             let buf = client.framebuffer();
             let (ptr, len) = (buf.as_mut_ptr(), buf.len());
             let surface = Surface::new(ptr, len, 1620, 2160, 1620 * 2, PixFmt::Rgb565);
+            crate::fb::set_screen_size(1620, 2160);
             return Ok((Display::Qtfb(client), surface));
         }
 
@@ -57,6 +58,9 @@ impl Display {
                     return Err(io::Error::other("quill buffer null"));
                 }
                 let surface = Surface::new(ptr, stride * h, w, h, stride, PixFmt::Rgb32);
+                // Lay everything out for the panel we actually got
+                // (1620x2160 on the Paper Pro, 960x1696 on the Paper Pro Move).
+                crate::fb::set_screen_size(w, h);
                 Ok((Display::Quill, surface))
             }
         }

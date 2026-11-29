@@ -8,9 +8,11 @@
 use std::io;
 use std::os::fd::RawFd;
 
-use crate::fb::{SCREEN_H, SCREEN_W};
+use crate::fb::{screen_h, screen_w};
 
-// Digitizer axis ranges on the Paper Pro ("Elan marker input").
+// Digitizer axis ranges on the Paper Pro ("Elan marker input"). Used only as a
+// fallback: the real ranges are read from the device (EVIOCGABS), since they
+// differ per model (e.g. 6760 x 11960 on the Paper Pro Move).
 const DIGI_MAX_X: i32 = 11180;
 const DIGI_MAX_Y: i32 = 15340;
 pub const MAX_PRESSURE: i32 = 4096;
@@ -27,6 +29,16 @@ const BTN_TOOL_RUBBER: u16 = 321;
 const BTN_TOUCH: u16 = 330;
 
 const EVIOCGRAB: libc::c_ulong = 0x40044590;
+
+/// Maximum of an absolute axis, via EVIOCGABS(axis) = _IOR('E', 0x40 + axis,
+/// struct input_absinfo). input_absinfo is six i32s: value, minimum, maximum,
+/// fuzz, flat, resolution. Returns None if the ioctl fails or reports 0.
+pub fn abs_max(fd: RawFd, axis: u16) -> Option<i32> {
+    let mut info = [0i32; 6];
+    let req: libc::c_ulong = 0x8018_4540 + axis as libc::c_ulong;
+    let r = unsafe { libc::ioctl(fd, req as _, info.as_mut_ptr()) };
+    (r == 0 && info[2] > 0).then_some(info[2])
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tool {
@@ -49,6 +61,9 @@ pub struct PenSample {
 
 pub struct PenDevice {
     fd: RawFd,
+    // Digitizer axis ranges, read from the device at open.
+    max_x: i32,
+    max_y: i32,
     // Accumulated state between SYN_REPORTs.
     raw_x: i32,
     raw_y: i32,
@@ -77,9 +92,16 @@ impl PenDevice {
                 io::Error::last_os_error()
             );
         }
-        eprintln!("riddle: pen device {path} opened (grabbed: {})", grab == 0);
+        let max_x = abs_max(fd, ABS_X).unwrap_or(DIGI_MAX_X);
+        let max_y = abs_max(fd, ABS_Y).unwrap_or(DIGI_MAX_Y);
+        eprintln!(
+            "riddle: pen device {path} opened (grabbed: {}, range {max_x}x{max_y})",
+            grab == 0
+        );
         Ok(Self {
             fd,
+            max_x,
+            max_y,
             raw_x: 0,
             raw_y: 0,
             pressure: 0,
@@ -149,8 +171,8 @@ impl PenDevice {
                         if self.dirty {
                             self.dirty = false;
                             out.push(PenSample {
-                                x: self.raw_x * (SCREEN_W as i32 - 1) / DIGI_MAX_X,
-                                y: self.raw_y * (SCREEN_H as i32 - 1) / DIGI_MAX_Y,
+                                x: self.raw_x * (screen_w() as i32 - 1) / self.max_x,
+                                y: self.raw_y * (screen_h() as i32 - 1) / self.max_y,
                                 pressure: self.pressure,
                                 tool: self.tool,
                                 touching: self.touching,
